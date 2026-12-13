@@ -41,7 +41,12 @@ class PlanItinerarySerializer(serializers.ModelSerializer):
     class Meta:
         model = PlanItinerary
         fields = '__all__'
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'created_at', 'travel_plan']
+        extra_kwargs = {
+            'description': {'required': False, 'allow_blank': True, 'default': ''},
+            'latitude': {'required': False, 'default': 0.0},
+            'longitude': {'required': False, 'default': 0.0},
+        }
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
@@ -59,13 +64,14 @@ class TripMemberSerializer(serializers.ModelSerializer):
 class TravelPlanSerializer(serializers.ModelSerializer):
     collaborators_details = TripMemberSerializer(source='collaborators', many=True, read_only=True)
     is_owner = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
     
     class Meta:
         model = TravelPlan
         fields = [
             'id', 'user', 'start_location', 'destination', 'cover_image',
-            'created_at', 'updated_at', 'share_token', 'is_public', 
-            'collaborators', 'collaborators_details', 'is_owner'
+            'total_days', 'created_at', 'updated_at', 'share_token', 'is_public', 
+            'collaborators', 'collaborators_details', 'is_owner', 'can_edit'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'share_token']
 
@@ -73,6 +79,12 @@ class TravelPlanSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             return obj.user == request.user
+        return False
+
+    def get_can_edit(self, obj):
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            return obj.user == request.user or obj.collaborators.filter(id=request.user.id).exists()
         return False
 
 class ItinerarySerializer(serializers.ModelSerializer):
@@ -141,6 +153,7 @@ class UserTravelPlanListSerializer(serializers.ModelSerializer):
             'start_location',
             'destination',
             'cover_image',
+            'total_days',
             'duration_days',
             'is_public',
             'share_token',
@@ -150,5 +163,17 @@ class UserTravelPlanListSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
     
     def get_duration_days(self, obj):
-        """Calculate trip duration in days (defaulting to 3 since dates are removed)"""
-        return 3
+        """Return configured trip duration in days."""
+        return obj.total_days
+
+
+class DayPlanReorderItemSerializer(serializers.Serializer):
+    """Single item position update for day-wise reordering."""
+    id = serializers.IntegerField()
+    day_number = serializers.IntegerField(min_value=1, max_value=30)
+    order_in_day = serializers.IntegerField(min_value=0)
+
+
+class DayPlanReorderSerializer(serializers.Serializer):
+    """Bulk reorder payload for moving/reordering items across days."""
+    items = DayPlanReorderItemSerializer(many=True)

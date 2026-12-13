@@ -1,6 +1,7 @@
 from django.urls import path
 from .views import PersonalizePlanView,top_itineraries,all_itineraries_daywise
 from . import views
+from . import day_planner_views
 
 urlpatterns = [
     path("personalize-plan/", PersonalizePlanView.as_view(), name="personalize-plan"),
@@ -16,6 +17,13 @@ urlpatterns = [
     path('save-plan-itineraries/', views.save_plan_itineraries, name='save_plan_itineraries'),
     path('allitineraries/', views.all_itineraries_daywise, name='all_itineraries'),
     path('plans/<int:plan_id>/itineraries/add/', views.add_plan_itinerary, name='add_plan_itinerary'),
+
+    # Day-wise Trip Planner
+    path('plans/<int:plan_id>/day-planner/', day_planner_views.DayPlannerOverviewView.as_view(), name='day_planner_overview'),
+    path('plans/<int:plan_id>/day-planner/items/', day_planner_views.DayPlannerItemCreateView.as_view(), name='day_planner_item_create'),
+    path('day-planner/items/<int:item_id>/', day_planner_views.DayPlannerItemDetailView.as_view(), name='day_planner_item_detail'),
+    path('plans/<int:plan_id>/day-planner/reorder/', day_planner_views.reorder_day_planner_items, name='day_planner_reorder'),
+    path('plans/<int:plan_id>/days/', day_planner_views.update_trip_days, name='update_trip_days'),
 
     # Trip Collaboration & Sharing
     path('trips/token/<uuid:token>/', views.get_trip_by_token, name='get_trip_by_token'),

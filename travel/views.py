@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db.models import Q
 from django.http import HttpResponse
 from django.urls import reverse
 from django.core.cache import cache
@@ -868,7 +869,7 @@ def save_plan_itineraries(request):
         PlanItinerary.objects.filter(travel_plan=travel_plan).delete()
         
         # Default to 3 days since dates are removed
-        num_days = 3
+        num_days = max(1, travel_plan.total_days or 3)
         
         # Divide itineraries into days
         places_per_day = len(itineraries) // num_days if num_days > 0 else len(itineraries)
@@ -1043,7 +1044,7 @@ class TravelPlanListView(generics.ListAPIView):
 
     def get_queryset(self):
         if self.request.user.is_authenticated:
-            return TravelPlan.objects.filter(user=self.request.user).order_by('-created_at')
+            return TravelPlan.objects.filter(Q(user=self.request.user) | Q(collaborators=self.request.user)).distinct().order_by('-created_at') if self.request.query_params.get('include_collaborated') == 'true' else TravelPlan.objects.filter(user=self.request.user).order_by('-created_at')
         # Allow fetching all public plans or everything for anonymous users if desired
         return TravelPlan.objects.all().order_by('-created_at')
 

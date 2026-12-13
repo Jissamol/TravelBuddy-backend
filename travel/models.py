@@ -14,6 +14,7 @@ class TravelPlan(models.Model):
     start_location = models.CharField(max_length=255)
     destination = models.CharField(max_length=255)
     cover_image = models.ImageField(upload_to='trip_covers/', null=True, blank=True)
+    total_days = models.PositiveIntegerField(default=3)
 
     
     # Social Features
