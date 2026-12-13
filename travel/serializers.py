@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import TravelPlan, Itinerary, PlanItinerary, Accommodation, MemoryFolder, MemoryImage
+from .models import TravelPlan, TripDay, Itinerary, PlanItinerary, Accommodation, MemoryFolder, MemoryImage
 
 User = get_user_model()
 
@@ -41,12 +41,58 @@ class PlanItinerarySerializer(serializers.ModelSerializer):
     class Meta:
         model = PlanItinerary
         fields = '__all__'
-        read_only_fields = ['id', 'created_at', 'travel_plan']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'travel_plan', 'trip_day']
         extra_kwargs = {
             'description': {'required': False, 'allow_blank': True, 'default': ''},
             'latitude': {'required': False, 'default': 0.0},
             'longitude': {'required': False, 'default': 0.0},
+            'estimated_duration': {'required': False, 'allow_null': True},
         }
+
+    def validate_day_number(self, value):
+        if value < 1 or value > 30:
+            raise serializers.ValidationError("Day number must be between 1 and 30.")
+        return value
+
+    def validate(self, attrs):
+        instance = self.instance
+        name = attrs.get('name', instance.name if instance else '')
+        if isinstance(name, str):
+            name = name.strip()
+            if 'name' in attrs:
+                attrs['name'] = name
+        if not name:
+            raise serializers.ValidationError({"name": "Activity name cannot be blank."})
+
+        start_time = attrs.get('start_time', instance.start_time if instance else None)
+        end_time = attrs.get('end_time', instance.end_time if instance else None)
+        if start_time and end_time and end_time < start_time:
+            raise serializers.ValidationError({
+                "end_time": "End time cannot be earlier than start time."
+            })
+
+        if attrs.get('estimated_duration') is None and start_time and end_time:
+            start_minutes = start_time.hour * 60 + start_time.minute
+            end_minutes = end_time.hour * 60 + end_time.minute
+            if end_minutes >= start_minutes and (not instance or 'start_time' in attrs or 'end_time' in attrs):
+                attrs['estimated_duration'] = end_minutes - start_minutes
+
+        plan = self.context.get('travel_plan') or (instance.travel_plan if instance else None)
+        target_day = attrs.get('day_number', instance.day_number if instance else 1)
+        if plan and name:
+            dup_qs = PlanItinerary.objects.filter(
+                travel_plan=plan,
+                day_number=target_day,
+                name__iexact=name,
+            )
+            if instance:
+                dup_qs = dup_qs.exclude(pk=instance.pk)
+            if dup_qs.exists():
+                raise serializers.ValidationError({
+                    "name": f"Activity '{name}' already exists on Day {target_day}."
+                })
+
+        return attrs
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
@@ -55,6 +101,46 @@ class PlanItinerarySerializer(serializers.ModelSerializer):
         representation['lon'] = representation.get('longitude')
         representation['image'] = representation.get('custom_image') or representation.get('image_url')
         return representation
+
+
+class TripDaySerializer(serializers.ModelSerializer):
+    activities = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TripDay
+        fields = [
+            'id',
+            'travel_plan',
+            'day_number',
+            'date',
+            'description',
+            'activities',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'travel_plan', 'created_at', 'updated_at', 'activities']
+
+    def validate_day_number(self, value):
+        if value < 1 or value > 30:
+            raise serializers.ValidationError("Day number must be between 1 and 30.")
+        return value
+
+    def validate(self, attrs):
+        plan = self.context.get('travel_plan') or (self.instance.travel_plan if self.instance else None)
+        day_number = attrs.get('day_number', self.instance.day_number if self.instance else None)
+        if plan and day_number is not None:
+            qs = TripDay.objects.filter(travel_plan=plan, day_number=day_number)
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError({
+                    "day_number": f"Day {day_number} already exists for this trip."
+                })
+        return attrs
+
+    def get_activities(self, obj):
+        items = obj.activities.order_by('order_in_day', 'id')
+        return PlanItinerarySerializer(items, many=True, context=self.context).data
 
 class TripMemberSerializer(serializers.ModelSerializer):
     class Meta:
@@ -176,4 +262,27 @@ class DayPlanReorderItemSerializer(serializers.Serializer):
 
 class DayPlanReorderSerializer(serializers.Serializer):
     """Bulk reorder payload for moving/reordering items across days."""
-    items = DayPlanReorderItemSerializer(many=True)
+    items = DayPlanReorderItemSerializer(many=True)
+
+    def validate_items(self, value):
+        seen_ids = set()
+        for entry in value:
+            item_id = entry['id']
+            if item_id in seen_ids:
+                raise serializers.ValidationError(f"Duplicate item id {item_id} in reorder payload.")
+            seen_ids.add(item_id)
+        return value
+
+
+class MoveDayActivitySerializer(serializers.Serializer):
+    """Payload for moving an activity to another day (and optional position)."""
+    target_day_number = serializers.IntegerField(min_value=1, max_value=30, required=False)
+    target_day_id = serializers.IntegerField(required=False)
+    target_order = serializers.IntegerField(min_value=0, required=False)
+
+    def validate(self, attrs):
+        if attrs.get('target_day_number') is None and attrs.get('target_day_id') is None:
+            raise serializers.ValidationError(
+                "Either target_day_number or target_day_id is required."
+            )
+        return attrs
