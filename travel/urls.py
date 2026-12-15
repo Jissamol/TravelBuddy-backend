@@ -2,6 +2,7 @@ from django.urls import path
 from .views import PersonalizePlanView,top_itineraries,all_itineraries_daywise
 from . import views
 from . import day_planner_views
+from . import budget_views
 
 urlpatterns = [
     path("personalize-plan/", PersonalizePlanView.as_view(), name="personalize-plan"),
@@ -28,6 +29,11 @@ urlpatterns = [
     path('days/<int:day_id>/activities/', day_planner_views.DayPlannerItemCreateView.as_view(), name='trip_day_activity_create'),
     path('day-planner/items/<int:item_id>/', day_planner_views.DayPlannerItemDetailView.as_view(), name='day_planner_item_detail'),
     path('day-planner/items/<int:item_id>/move/', day_planner_views.move_day_planner_item, name='day_planner_item_move'),
+
+    # Trip Budget & Expense Tracker
+    path('plans/<int:plan_id>/budget/', budget_views.TripBudgetOverviewView.as_view(), name='trip_budget_overview'),
+    path('plans/<int:plan_id>/expenses/', budget_views.TripExpenseListCreateView.as_view(), name='trip_expense_list_create'),
+    path('expenses/<int:expense_id>/', budget_views.TripExpenseDetailView.as_view(), name='trip_expense_detail'),
 
     # Trip Collaboration & Sharing
     path('trips/token/<uuid:token>/', views.get_trip_by_token, name='get_trip_by_token'),

@@ -1,6 +1,16 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import TravelPlan, TripDay, Itinerary, PlanItinerary, Accommodation, MemoryFolder, MemoryImage
+from .models import (
+    TravelPlan,
+    TripDay,
+    Itinerary,
+    PlanItinerary,
+    Accommodation,
+    MemoryFolder,
+    MemoryImage,
+    TripBudget,
+    TripExpense,
+)
 
 User = get_user_model()
 
@@ -149,13 +159,14 @@ class TripMemberSerializer(serializers.ModelSerializer):
 
 class TravelPlanSerializer(serializers.ModelSerializer):
     collaborators_details = TripMemberSerializer(source='collaborators', many=True, read_only=True)
+    owner_details = TripMemberSerializer(source='user', read_only=True)
     is_owner = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     
     class Meta:
         model = TravelPlan
         fields = [
-            'id', 'user', 'start_location', 'destination', 'cover_image',
+            'id', 'user', 'owner_details', 'start_location', 'destination', 'cover_image',
             'total_days', 'created_at', 'updated_at', 'share_token', 'is_public', 
             'collaborators', 'collaborators_details', 'is_owner', 'can_edit'
         ]
@@ -285,4 +296,110 @@ class MoveDayActivitySerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Either target_day_number or target_day_id is required."
             )
+        return attrs
+
+
+class TripBudgetSerializer(serializers.ModelSerializer):
+    """Serializer for overall trip budget & currency configuration."""
+
+    updated_by_username = serializers.CharField(
+        source='updated_by.username', read_only=True
+    )
+
+    class Meta:
+        model = TripBudget
+        fields = [
+            'id',
+            'travel_plan',
+            'total_budget',
+            'currency',
+            'notes',
+            'updated_by',
+            'updated_by_username',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'travel_plan', 'updated_by', 'created_at', 'updated_at']
+
+    def validate_total_budget(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Total budget cannot be negative.")
+        return value
+
+    def validate_currency(self, value):
+        code = (value or 'USD').strip().upper()
+        valid_codes = {choice[0] for choice in TripBudget.CURRENCY_CHOICES}
+        if code not in valid_codes:
+            raise serializers.ValidationError(
+                f"Unsupported currency '{code}'. Choose from: {', '.join(sorted(valid_codes))}."
+            )
+        return code
+
+
+class TripExpenseSerializer(serializers.ModelSerializer):
+    """Serializer for individual expenses recorded under a TravelPlan."""
+
+    created_by_details = TripMemberSerializer(source='created_by', read_only=True)
+    paid_by_details = TripMemberSerializer(source='paid_by', read_only=True)
+    day_number = serializers.IntegerField(source='trip_day.day_number', read_only=True)
+
+    class Meta:
+        model = TripExpense
+        fields = [
+            'id',
+            'travel_plan',
+            'trip_day',
+            'day_number',
+            'created_by',
+            'created_by_details',
+            'paid_by',
+            'paid_by_details',
+            'title',
+            'amount',
+            'category',
+            'expense_date',
+            'notes',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'travel_plan', 'created_by', 'created_at', 'updated_at']
+        extra_kwargs = {
+            'notes': {'required': False, 'allow_blank': True, 'default': ''},
+            'expense_date': {'required': False, 'allow_null': True},
+            'trip_day': {'required': False, 'allow_null': True},
+            'paid_by': {'required': False, 'allow_null': True},
+        }
+
+    def validate_title(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError("Expense title cannot be blank.")
+        return cleaned
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Expense amount must be greater than 0.")
+        return value
+
+    def validate(self, attrs):
+        plan = self.context.get('travel_plan') or (
+            self.instance.travel_plan if self.instance else None
+        )
+        trip_day = attrs.get('trip_day')
+        if trip_day is not None and plan and trip_day.travel_plan_id != plan.id:
+            raise serializers.ValidationError({
+                'trip_day': "Selected trip day does not belong to this travel plan."
+            })
+
+        paid_by = attrs.get('paid_by')
+        if paid_by is not None and plan:
+            is_member = (
+                (plan.user_id == paid_by.id)
+                or plan.collaborators.filter(id=paid_by.id).exists()
+            )
+            if not is_member:
+                raise serializers.ValidationError({
+                    'paid_by': "Payer must be the trip owner or an authorized collaborator."
+                })
+
         return attrs

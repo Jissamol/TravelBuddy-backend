@@ -245,3 +245,107 @@ class MemoryImage(models.Model):
 
     def __str__(self):
         return f"Image in {self.folder.name}"
+
+
+class TripBudget(models.Model):
+    """Stores overall budget and currency configuration for a TravelPlan."""
+
+    CURRENCY_CHOICES = [
+        ('USD', 'US Dollar ($)'),
+        ('EUR', 'Euro (€)'),
+        ('GBP', 'British Pound (£)'),
+        ('INR', 'Indian Rupee (₹)'),
+        ('JPY', 'Japanese Yen (¥)'),
+        ('AUD', 'Australian Dollar (A$)'),
+        ('CAD', 'Canadian Dollar (C$)'),
+        ('SGD', 'Singapore Dollar (S$)'),
+        ('AED', 'UAE Dirham (AED)'),
+    ]
+
+    travel_plan = models.OneToOneField(
+        TravelPlan,
+        on_delete=models.CASCADE,
+        related_name='budget',
+    )
+    total_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    currency = models.CharField(max_length=10, choices=CURRENCY_CHOICES, default='USD')
+    notes = models.TextField(blank=True, default='')
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_budgets',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.travel_plan} Budget: {self.currency} {self.total_budget}"
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(total_budget__gte=0),
+                name='tripbudget_total_budget_gte_0',
+            ),
+        ]
+
+
+class TripExpense(models.Model):
+    """Individual expense recorded under a TravelPlan."""
+
+    CATEGORY_CHOICES = [
+        ('accommodation', 'Accommodation'),
+        ('food', 'Food & Dining'),
+        ('transport', 'Transport'),
+        ('activities', 'Activities & Sightseeing'),
+        ('shopping', 'Shopping'),
+        ('other', 'Other'),
+    ]
+
+    travel_plan = models.ForeignKey(
+        TravelPlan,
+        on_delete=models.CASCADE,
+        related_name='expenses',
+    )
+    trip_day = models.ForeignKey(
+        TripDay,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='expenses',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_expenses',
+    )
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='paid_expenses',
+    )
+    title = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='other')
+    expense_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.title} ({self.amount}) - {self.travel_plan}"
+
+    class Meta:
+        ordering = ['-expense_date', '-created_at']
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name='tripexpense_amount_gt_0',
+            ),
+        ]

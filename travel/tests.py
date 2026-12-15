@@ -3,7 +3,7 @@ from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from .models import PlanItinerary, TravelPlan, TripDay
+from .models import PlanItinerary, TravelPlan, TripBudget, TripDay, TripExpense
 
 User = get_user_model()
 
@@ -145,3 +145,72 @@ class DayPlannerAPITests(TestCase):
         self.assertEqual(org_res.status_code, status.HTTP_200_OK)
         self.assertEqual(org_res.json()["totalDays"], 2)
         self.assertEqual(TripDay.objects.filter(travel_plan=self.plan).count(), 2)
+
+
+class TripBudgetAPITests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="budget_owner", email="bo@example.com", password="Password123!"
+        )
+        self.collaborator = User.objects.create_user(
+            username="budget_collab", email="bc@example.com", password="Password123!"
+        )
+        self.stranger = User.objects.create_user(
+            username="budget_stranger", email="bs@example.com", password="Password123!"
+        )
+        self.plan = TravelPlan.objects.create(
+            user=self.owner,
+            start_location="Kochi",
+            destination="Goa",
+            total_days=2,
+            is_public=False,
+        )
+        self.plan.collaborators.add(self.collaborator)
+        self.day1 = TripDay.objects.create(travel_plan=self.plan, day_number=1)
+        self.client = APIClient(HTTP_HOST="localhost")
+
+    def test_budget_and_expenses_collaborative_flow(self):
+        self.client.force_authenticate(user=self.owner)
+        budget_res = self.client.patch(
+            f"/api/travel/plans/{self.plan.id}/budget/",
+            {"totalBudget": "1000.00", "currency": "INR", "notes": "Weekend trip"},
+            format="json",
+        )
+        self.assertEqual(budget_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(budget_res.json()["budget"]["currency"], "INR")
+
+        # Collaborator records and edits expenses
+        self.client.force_authenticate(user=self.collaborator)
+        exp1 = self.client.post(
+            f"/api/travel/plans/{self.plan.id}/expenses/",
+            {
+                "title": "Train Tickets",
+                "amount": "400.00",
+                "category": "transport",
+                "tripDay": self.day1.id,
+            },
+            format="json",
+        )
+        self.assertEqual(exp1.status_code, status.HTTP_201_CREATED)
+        exp_id = exp1.json()["id"]
+
+        overview = self.client.get(f"/api/travel/plans/{self.plan.id}/budget/").json()
+        self.assertEqual(overview["summary"]["totalSpent"], 400.0)
+        self.assertEqual(overview["summary"]["remainingBudget"], 600.0)
+        self.assertEqual(overview["summary"]["percentUsed"], 40.0)
+
+        # Stranger blocked on private trip, read-only on public
+        self.client.force_authenticate(user=self.stranger)
+        self.assertEqual(
+            self.client.get(f"/api/travel/plans/{self.plan.id}/budget/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.plan.is_public = True
+        self.plan.save()
+        pub_overview = self.client.get(f"/api/travel/plans/{self.plan.id}/budget/")
+        self.assertEqual(pub_overview.status_code, status.HTTP_200_OK)
+        self.assertFalse(pub_overview.json()["plan"]["canEdit"])
+        self.assertEqual(
+            self.client.delete(f"/api/travel/expenses/{exp_id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
