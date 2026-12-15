@@ -342,6 +342,9 @@ class TripExpenseSerializer(serializers.ModelSerializer):
     created_by_details = TripMemberSerializer(source='created_by', read_only=True)
     paid_by_details = TripMemberSerializer(source='paid_by', read_only=True)
     day_number = serializers.IntegerField(source='trip_day.day_number', read_only=True)
+    category_label = serializers.CharField(
+        source='get_category_display', read_only=True
+    )
 
     class Meta:
         model = TripExpense
@@ -355,19 +358,26 @@ class TripExpenseSerializer(serializers.ModelSerializer):
             'paid_by',
             'paid_by_details',
             'title',
+            'description',
             'amount',
+            'currency',
             'category',
+            'category_label',
             'expense_date',
+            'receipt_image',
             'notes',
             'created_at',
             'updated_at',
         ]
         read_only_fields = ['id', 'travel_plan', 'created_by', 'created_at', 'updated_at']
         extra_kwargs = {
+            'description': {'required': False, 'allow_blank': True, 'default': ''},
+            'currency': {'required': False},
             'notes': {'required': False, 'allow_blank': True, 'default': ''},
             'expense_date': {'required': False, 'allow_null': True},
             'trip_day': {'required': False, 'allow_null': True},
             'paid_by': {'required': False, 'allow_null': True},
+            'receipt_image': {'required': False, 'allow_null': True},
         }
 
     def validate_title(self, value):
@@ -380,6 +390,26 @@ class TripExpenseSerializer(serializers.ModelSerializer):
         if value <= 0:
             raise serializers.ValidationError("Expense amount must be greater than 0.")
         return value
+
+    def validate_currency(self, value):
+        code = (value or 'USD').strip().upper()
+        valid_codes = {choice[0] for choice in TripBudget.CURRENCY_CHOICES}
+        if code not in valid_codes:
+            raise serializers.ValidationError(
+                f"Unsupported currency '{code}'. Choose from: {', '.join(sorted(valid_codes))}."
+            )
+        return code
+
+    def validate_category(self, value):
+        normalized = (value or 'other').strip().lower()
+        if normalized == 'transport':
+            normalized = 'transportation'
+        valid_categories = {choice[0] for choice in TripExpense.CATEGORY_CHOICES}
+        if normalized not in valid_categories:
+            raise serializers.ValidationError(
+                f"Invalid category '{value}'. Choose from: {', '.join(sorted(valid_categories))}."
+            )
+        return normalized
 
     def validate(self, attrs):
         plan = self.context.get('travel_plan') or (

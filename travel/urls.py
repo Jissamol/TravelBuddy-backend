@@ -32,6 +32,9 @@ urlpatterns = [
 
     # Trip Budget & Expense Tracker
     path('plans/<int:plan_id>/budget/', budget_views.TripBudgetOverviewView.as_view(), name='trip_budget_overview'),
+    path('plans/<int:plan_id>/budget/summary/', budget_views.TripBudgetSummaryView.as_view(), name='trip_budget_summary'),
+    path('plans/<int:plan_id>/budget/categories/', budget_views.TripCategorySummaryView.as_view(), name='trip_budget_categories'),
+    path('plans/<int:plan_id>/budget/members/', budget_views.TripMemberSummaryView.as_view(), name='trip_budget_members'),
     path('plans/<int:plan_id>/expenses/', budget_views.TripExpenseListCreateView.as_view(), name='trip_expense_list_create'),
     path('expenses/<int:expense_id>/', budget_views.TripExpenseDetailView.as_view(), name='trip_expense_detail'),
 

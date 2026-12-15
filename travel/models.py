@@ -298,9 +298,11 @@ class TripExpense(models.Model):
     CATEGORY_CHOICES = [
         ('accommodation', 'Accommodation'),
         ('food', 'Food & Dining'),
-        ('transport', 'Transport'),
-        ('activities', 'Activities & Sightseeing'),
+        ('transportation', 'Transportation'),
+        ('flights', 'Flights'),
+        ('activities', 'Activities & Entertainment'),
         ('shopping', 'Shopping'),
+        ('tickets', 'Tickets & Entry Fees'),
         ('other', 'Other'),
     ]
 
@@ -331,18 +333,27 @@ class TripExpense(models.Model):
         related_name='paid_expenses',
     )
     title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(
+        max_length=10,
+        choices=TripBudget.CURRENCY_CHOICES,
+        default='USD',
+    )
     category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='other')
     expense_date = models.DateField(null=True, blank=True)
+    receipt_image = models.ImageField(
+        upload_to='expense_receipts/', null=True, blank=True
+    )
     notes = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.title} ({self.amount}) - {self.travel_plan}"
+        return f"{self.title} ({self.currency} {self.amount}) - {self.travel_plan}"
 
     class Meta:
-        ordering = ['-expense_date', '-created_at']
+        ordering = ['expense_date', 'created_at', 'id']
         constraints = [
             models.CheckConstraint(
                 condition=Q(amount__gt=0),

@@ -179,14 +179,25 @@ class TripBudgetAPITests(TestCase):
         self.assertEqual(budget_res.status_code, status.HTTP_200_OK)
         self.assertEqual(budget_res.json()["budget"]["currency"], "INR")
 
-        # Collaborator records and edits expenses
+        # Collaborator cannot edit owner's overall trip budget
         self.client.force_authenticate(user=self.collaborator)
+        collab_budget_res = self.client.patch(
+            f"/api/travel/plans/{self.plan.id}/budget/",
+            {"totalBudget": "5000.00"},
+            format="json",
+        )
+        self.assertEqual(collab_budget_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Collaborator records expenses chronologically
         exp1 = self.client.post(
             f"/api/travel/plans/{self.plan.id}/expenses/",
             {
-                "title": "Train Tickets",
+                "title": "Flight Tickets",
+                "description": "Round trip",
                 "amount": "400.00",
-                "category": "transport",
+                "currency": "INR",
+                "category": "flights",
+                "expenseDate": "2026-12-12",
                 "tripDay": self.day1.id,
             },
             format="json",
@@ -195,9 +206,26 @@ class TripBudgetAPITests(TestCase):
         exp_id = exp1.json()["id"]
 
         overview = self.client.get(f"/api/travel/plans/{self.plan.id}/budget/").json()
-        self.assertEqual(overview["summary"]["totalSpent"], 400.0)
+        self.assertFalse(overview["plan"]["canManageBudget"])
+        self.assertTrue(overview["plan"]["canEdit"])
+        self.assertEqual(overview["summary"]["totalExpenses"], 400.0)
         self.assertEqual(overview["summary"]["remainingBudget"], 600.0)
-        self.assertEqual(overview["summary"]["percentUsed"], 40.0)
+        self.assertEqual(overview["summary"]["percentageSpent"], 40.0)
+        self.assertEqual(len(overview["summary"]["categoryBreakdown"]), 8)
+
+        # Summary endpoints
+        self.assertEqual(
+            self.client.get(f"/api/travel/plans/{self.plan.id}/budget/summary/").status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/travel/plans/{self.plan.id}/budget/categories/").status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/travel/plans/{self.plan.id}/budget/members/").status_code,
+            status.HTTP_200_OK,
+        )
 
         # Stranger blocked on private trip, read-only on public
         self.client.force_authenticate(user=self.stranger)
