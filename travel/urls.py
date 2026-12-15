@@ -1,6 +1,8 @@
 from django.urls import path
 from .views import PersonalizePlanView,top_itineraries,all_itineraries_daywise
 from . import views
+from . import day_planner_views
+from . import budget_views
 
 urlpatterns = [
     path("personalize-plan/", PersonalizePlanView.as_view(), name="personalize-plan"),
@@ -16,6 +18,22 @@ urlpatterns = [
     path('save-plan-itineraries/', views.save_plan_itineraries, name='save_plan_itineraries'),
     path('allitineraries/', views.all_itineraries_daywise, name='all_itineraries'),
     path('plans/<int:plan_id>/itineraries/add/', views.add_plan_itinerary, name='add_plan_itinerary'),
+
+    # Day-wise Trip Planner
+    path('plans/<int:plan_id>/day-planner/', day_planner_views.DayPlannerOverviewView.as_view(), name='day_planner_overview'),
+    path('plans/<int:plan_id>/day-planner/items/', day_planner_views.DayPlannerItemCreateView.as_view(), name='day_planner_item_create'),
+    path('plans/<int:plan_id>/day-planner/reorder/', day_planner_views.reorder_day_planner_items, name='day_planner_reorder'),
+    path('plans/<int:plan_id>/days/', day_planner_views.TripDayListCreateView.as_view(), name='trip_day_list_create'),
+    path('plans/<int:plan_id>/days/auto-organize/', day_planner_views.auto_organize_trip_days, name='trip_day_auto_organize'),
+    path('days/<int:day_id>/', day_planner_views.TripDayDetailView.as_view(), name='trip_day_detail'),
+    path('days/<int:day_id>/activities/', day_planner_views.DayPlannerItemCreateView.as_view(), name='trip_day_activity_create'),
+    path('day-planner/items/<int:item_id>/', day_planner_views.DayPlannerItemDetailView.as_view(), name='day_planner_item_detail'),
+    path('day-planner/items/<int:item_id>/move/', day_planner_views.move_day_planner_item, name='day_planner_item_move'),
+
+    # Trip Budget & Expense Tracker
+    path('plans/<int:plan_id>/budget/', budget_views.TripBudgetOverviewView.as_view(), name='trip_budget_overview'),
+    path('plans/<int:plan_id>/expenses/', budget_views.TripExpenseListCreateView.as_view(), name='trip_expense_list_create'),
+    path('expenses/<int:expense_id>/', budget_views.TripExpenseDetailView.as_view(), name='trip_expense_detail'),
 
     # Trip Collaboration & Sharing
     path('trips/token/<uuid:token>/', views.get_trip_by_token, name='get_trip_by_token'),

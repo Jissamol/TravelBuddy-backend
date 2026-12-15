@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
+from django.core.exceptions import ValidationError
 
 import uuid
 
@@ -14,6 +16,7 @@ class TravelPlan(models.Model):
     start_location = models.CharField(max_length=255)
     destination = models.CharField(max_length=255)
     cover_image = models.ImageField(upload_to='trip_covers/', null=True, blank=True)
+    total_days = models.PositiveIntegerField(default=3)
 
     
     # Social Features
@@ -54,6 +57,36 @@ class Itinerary(models.Model):
 
 
 
+class TripDay(models.Model):
+    """Represents a single day within a TravelPlan."""
+    travel_plan = models.ForeignKey(
+        TravelPlan,
+        on_delete=models.CASCADE,
+        related_name='trip_days',
+    )
+    day_number = models.PositiveIntegerField()
+    date = models.DateField(null=True, blank=True)
+    description = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Day {self.day_number} - {self.travel_plan}"
+
+    class Meta:
+        ordering = ['travel_plan', 'day_number']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['travel_plan', 'day_number'],
+                name='unique_trip_day_per_plan',
+            ),
+            models.CheckConstraint(
+                condition=Q(day_number__gte=1),
+                name='tripday_day_number_gte_1',
+            ),
+        ]
+
+
 # NEW MODEL: Store places for each travel plan
 class PlanItinerary(models.Model):
     """Links places to specific travel plans with day organization"""
@@ -62,10 +95,17 @@ class PlanItinerary(models.Model):
         on_delete=models.CASCADE,
         related_name='plan_itineraries'
     )
+    trip_day = models.ForeignKey(
+        TripDay,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='activities',
+    )
     name = models.CharField(max_length=255)
-    description = models.TextField()
-    latitude = models.FloatField()
-    longitude = models.FloatField()
+    description = models.TextField(blank=True, default='')
+    latitude = models.FloatField(default=0.0)
+    longitude = models.FloatField(default=0.0)
     image_url = models.URLField(max_length=500, blank=True)
     custom_image = models.ImageField(upload_to='itinerary_images/', null=True, blank=True)
     city = models.CharField(max_length=100, blank=True)
@@ -76,8 +116,38 @@ class PlanItinerary(models.Model):
     order_in_day = models.IntegerField(default=0)  # Order within that day
     start_time = models.TimeField(null=True, blank=True)
     end_time = models.TimeField(null=True, blank=True)
+    estimated_duration = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Estimated duration in minutes",
+    )
     activity_type = models.CharField(max_length=50, default='sightseeing') # sightseeing, transport, food, accommodation
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        if self.day_number is not None and self.day_number < 1:
+            raise ValidationError({"day_number": "Day number must be at least 1."})
+        if self.order_in_day is not None and self.order_in_day < 0:
+            raise ValidationError({"order_in_day": "Order in day cannot be negative."})
+        if self.start_time and self.end_time and self.end_time < self.start_time:
+            raise ValidationError({"end_time": "End time cannot be earlier than start time."})
+
+    def save(self, *args, **kwargs):
+        if self.day_number is None or self.day_number < 1:
+            self.day_number = 1
+        if self.order_in_day is None or self.order_in_day < 0:
+            self.order_in_day = 0
+
+        if self.travel_plan_id:
+            if not self.trip_day_id or (self.trip_day and self.trip_day.day_number != self.day_number):
+                trip_day, _ = TripDay.objects.get_or_create(
+                    travel_plan_id=self.travel_plan_id,
+                    day_number=self.day_number,
+                )
+                self.trip_day = trip_day
+
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.name} - Day {self.day_number} ({self.travel_plan})"
@@ -85,6 +155,16 @@ class PlanItinerary(models.Model):
     class Meta:
         ordering = ['travel_plan', 'day_number', 'order_in_day']
         verbose_name_plural = "Plan Itineraries"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(day_number__gte=1),
+                name='planitinerary_day_number_gte_1',
+            ),
+            models.CheckConstraint(
+                condition=Q(order_in_day__gte=0),
+                name='planitinerary_order_in_day_gte_0',
+            ),
+        ]
 
 
 class PlaceImageOverride(models.Model):
@@ -164,4 +244,108 @@ class MemoryImage(models.Model):
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"Image in {self.folder.name}"
+        return f"Image in {self.folder.name}"
+
+
+class TripBudget(models.Model):
+    """Stores overall budget and currency configuration for a TravelPlan."""
+
+    CURRENCY_CHOICES = [
+        ('USD', 'US Dollar ($)'),
+        ('EUR', 'Euro (€)'),
+        ('GBP', 'British Pound (£)'),
+        ('INR', 'Indian Rupee (₹)'),
+        ('JPY', 'Japanese Yen (¥)'),
+        ('AUD', 'Australian Dollar (A$)'),
+        ('CAD', 'Canadian Dollar (C$)'),
+        ('SGD', 'Singapore Dollar (S$)'),
+        ('AED', 'UAE Dirham (AED)'),
+    ]
+
+    travel_plan = models.OneToOneField(
+        TravelPlan,
+        on_delete=models.CASCADE,
+        related_name='budget',
+    )
+    total_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    currency = models.CharField(max_length=10, choices=CURRENCY_CHOICES, default='USD')
+    notes = models.TextField(blank=True, default='')
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_budgets',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.travel_plan} Budget: {self.currency} {self.total_budget}"
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(total_budget__gte=0),
+                name='tripbudget_total_budget_gte_0',
+            ),
+        ]
+
+
+class TripExpense(models.Model):
+    """Individual expense recorded under a TravelPlan."""
+
+    CATEGORY_CHOICES = [
+        ('accommodation', 'Accommodation'),
+        ('food', 'Food & Dining'),
+        ('transport', 'Transport'),
+        ('activities', 'Activities & Sightseeing'),
+        ('shopping', 'Shopping'),
+        ('other', 'Other'),
+    ]
+
+    travel_plan = models.ForeignKey(
+        TravelPlan,
+        on_delete=models.CASCADE,
+        related_name='expenses',
+    )
+    trip_day = models.ForeignKey(
+        TripDay,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='expenses',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_expenses',
+    )
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='paid_expenses',
+    )
+    title = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='other')
+    expense_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.title} ({self.amount}) - {self.travel_plan}"
+
+    class Meta:
+        ordering = ['-expense_date', '-created_at']
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name='tripexpense_amount_gt_0',
+            ),
+        ]
